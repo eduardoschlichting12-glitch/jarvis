@@ -1,0 +1,45 @@
+name: Jarvis Novo
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descompactar
+        run: unzip -q -o jarvis-novo.zip
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Compilar
+        working-directory: jarvis
+        run: gradle assembleDebug --no-daemon
+      - name: Preparar APK
+        run: cp jarvis/app/build/outputs/apk/debug/app-debug.apk JarvisNovo.apk
+      - name: Ligar aceleracao do emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Testar instalacao e abertura
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install JarvisNovo.apk
+            adb shell am start -W -n br.jarvis.novo/br.jarvis.MainActivity
+            sleep 15
+            adb shell pidof br.jarvis.novo
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "novo-${{ github.run_number }}" JarvisNovo.apk --title "Jarvis Novo ${{ github.run_number }}" --notes "Instalou e abriu no Android virtual"
