@@ -1,0 +1,358 @@
+name: Montar Jarvis
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Criar o codigo
+        run: |
+          mkdir -p app/src/main/java/com/schlichting/jarvis
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'Jarvis'
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.schlichting.jarvis'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.schlichting.jarvis'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 3
+                  versionName '2.0'
+              }
+              compileOptions { encoding 'UTF-8' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.google.android.youtube" />
+                  <intent><action android:name="android.speech.RecognitionService" /></intent>
+                  <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+              </queries>
+              <application android:allowBackup="false" android:label="Jarvis" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/schlichting/jarvis/MainActivity.java <<'EOF'
+          package com.schlichting.jarvis;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.pm.ResolveInfo;
+          import android.text.InputType;
+          import android.widget.EditText;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.Scanner;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import android.content.Intent;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.SystemClock;
+          import android.view.View;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import java.text.Normalizer;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Date;
+          import java.util.Locale;
+
+          public class MainActivity extends Activity {
+              private final Locale br = new Locale("pt", "BR");
+              private TextToSpeech voz;
+              private TextView texto;
+              private static final int CIANO = 0xFF00DCFF;
+
+              @Override
+              protected void onCreate(Bundle estado) {
+                  super.onCreate(estado);
+                  LinearLayout tela = new LinearLayout(this);
+                  tela.setOrientation(LinearLayout.VERTICAL);
+                  tela.setGravity(Gravity.CENTER_HORIZONTAL);
+                  tela.setBackgroundColor(Color.rgb(3, 10, 20));
+                  tela.setPadding(48, 64, 48, 64);
+
+                  TextView titulo = new TextView(this);
+                  titulo.setText("J.A.R.V.I.S.");
+                  titulo.setTextSize(34);
+                  titulo.setLetterSpacing(0.2f);
+                  titulo.setTextColor(CIANO);
+                  titulo.setGravity(Gravity.CENTER);
+
+                  Reator reator = new Reator();
+                  reator.setOnClickListener(v -> ouvir());
+
+                  texto = new TextView(this);
+                  texto.setTextSize(20);
+                  texto.setTextColor(Color.WHITE);
+                  texto.setGravity(Gravity.CENTER);
+                  texto.setMinLines(3);
+                  texto.setText("Toque no botão e fale");
+
+                  GradientDrawable fundo = new GradientDrawable();
+                  fundo.setColor(Color.rgb(8, 35, 55));
+                  fundo.setStroke(4, CIANO);
+                  fundo.setCornerRadius(100);
+                  Button botao = new Button(this);
+                  botao.setText("FALAR");
+                  botao.setTextSize(24);
+                  botao.setTextColor(CIANO);
+                  botao.setBackground(fundo);
+                  botao.setOnClickListener(v -> ouvir());
+
+                  tela.addView(titulo);
+                  tela.addView(reator, new LinearLayout.LayoutParams(-1, 0, 1));
+                  tela.addView(texto, new LinearLayout.LayoutParams(-1, -2));
+                  tela.addView(botao, new LinearLayout.LayoutParams(-1, -2));
+                  Button chave = new Button(this);
+                  chave.setText("CHAVE DO GEMINI");
+                  chave.setOnClickListener(v -> pedirChave());
+                  tela.addView(chave, new LinearLayout.LayoutParams(-1, -2));
+                  setContentView(tela);
+                  voz = new TextToSpeech(this, s -> {
+                      if (s == TextToSpeech.SUCCESS) {
+                          voz.setLanguage(br);
+                          falar("Às suas ordens, senhor Schlichting");
+                      }
+                  });
+              }
+
+              private class Reator extends View {
+                  private final Paint tinta = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  private final RectF arco = new RectF();
+
+                  Reator() {
+                      super(MainActivity.this);
+                  }
+
+                  private void anel(Canvas tela, float raio, float largura, float giro, int partes, float tamanho) {
+                      tinta.setStyle(Paint.Style.STROKE);
+                      tinta.setStrokeWidth(largura);
+                      tinta.setColor(CIANO);
+                      arco.set(-raio, -raio, raio, raio);
+                      for (int i = 0; i < partes; i++) {
+                          tela.drawArc(arco, giro + i * 360f / partes, tamanho, false, tinta);
+                      }
+                  }
+
+                  @Override
+                  protected void onDraw(Canvas tela) {
+                      float r = Math.min(getWidth(), getHeight()) * 0.42f;
+                      long t = SystemClock.uptimeMillis();
+                      float giro = (t % 12000) * 0.03f;
+                      float pulso = (float) (1 + 0.08 * Math.sin(t / 300.0));
+                      tela.translate(getWidth() / 2f, getHeight() / 2f);
+                      anel(tela, r, r * 0.03f, giro, 3, 90);
+                      anel(tela, r * 0.84f, r * 0.10f, -giro, 10, 24);
+                      anel(tela, r * 0.62f, r * 0.02f, giro * 2, 2, 140);
+                      anel(tela, r * 0.46f, r * 0.05f, 0, 1, 360);
+                      tinta.setStyle(Paint.Style.FILL);
+                      tinta.setColor(Color.argb(70, 0, 220, 255));
+                      tela.drawCircle(0, 0, r * 0.36f * pulso, tinta);
+                      tinta.setColor(Color.rgb(210, 250, 255));
+                      tela.drawCircle(0, 0, r * 0.20f * pulso, tinta);
+                      postInvalidateOnAnimation();
+                  }
+              }
+
+              private void pedirChave() {
+                  EditText campo = new EditText(this);
+                  campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  campo.setHint("Cole a chave aqui");
+                  new AlertDialog.Builder(this)
+                          .setTitle("Chave do Gemini")
+                          .setView(campo)
+                          .setPositiveButton("Salvar", (d, w) -> {
+                              String valor = campo.getText().toString().trim();
+                              if (valor.isEmpty()) return;
+                              getPreferences(MODE_PRIVATE).edit().putString("chave", valor).apply();
+                              falar("Chave salva, senhor");
+                          })
+                          .setNegativeButton("Cancelar", null)
+                          .show();
+              }
+
+              private boolean abrirPeloNome(String comando) {
+                  int espaco = comando.indexOf(' ');
+                  if (espaco < 0) return false;
+                  String nome = comando.substring(espaco + 1).replaceFirst("^(o|a) ", "").trim();
+                  if (nome.isEmpty()) return false;
+                  Intent lista = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (ResolveInfo app : getPackageManager().queryIntentActivities(lista, 0)) {
+                      String rotulo = Normalizer.normalize(app.loadLabel(getPackageManager()).toString().toLowerCase(br),
+                              Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+                      if (rotulo.contains(nome)) {
+                          falar("Abrindo " + app.loadLabel(getPackageManager()));
+                          abrir(getPackageManager().getLaunchIntentForPackage(app.activityInfo.packageName));
+                          return true;
+                      }
+                  }
+                  return false;
+              }
+
+              private void perguntar(String pergunta) {
+                  String chave = getPreferences(MODE_PRIVATE).getString("chave", "");
+                  if (chave.isEmpty()) {
+                      falar("Para conversar, preciso da chave do Gemini, senhor");
+                      return;
+                  }
+                  texto.setText("Processando...");
+                  new Thread(() -> {
+                      String resposta = consultar(chave, pergunta);
+                      runOnUiThread(() -> falar(resposta));
+                  }).start();
+              }
+
+              private String consultar(String chave, String pergunta) {
+                  try {
+                      JSONArray mensagens = new JSONArray()
+                              .put(new JSONObject().put("role", "system").put("content",
+                                      "Você é o Jarvis. Responda em português do Brasil, em no máximo 3 frases, "
+                                      + "sem markdown, e trate o usuário por senhor Schlichting."))
+                              .put(new JSONObject().put("role", "user").put("content", pergunta));
+                      JSONObject corpo = new JSONObject().put("model", "gemini-3.5-flash-lite").put("messages", mensagens);
+                      HttpURLConnection con = (HttpURLConnection) new URL(
+                              "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions").openConnection();
+                      con.setConnectTimeout(20000);
+                      con.setReadTimeout(40000);
+                      con.setRequestMethod("POST");
+                      con.setRequestProperty("Content-Type", "application/json");
+                      con.setRequestProperty("Authorization", "Bearer " + chave);
+                      con.setDoOutput(true);
+                      try (OutputStream saida = con.getOutputStream()) {
+                          saida.write(corpo.toString().getBytes("UTF-8"));
+                      }
+                      int codigo = con.getResponseCode();
+                      if (codigo == 429) return "O limite gratuito foi atingido, senhor";
+                      if (codigo != 200) return "O Gemini recusou o pedido, senhor. Código " + codigo;
+                      try (InputStream entrada = con.getInputStream();
+                           Scanner leitor = new Scanner(entrada, "UTF-8").useDelimiter("\\A")) {
+                          return new JSONObject(leitor.next()).getJSONArray("choices").getJSONObject(0)
+                                  .getJSONObject("message").getString("content");
+                      }
+                  } catch (Exception e) {
+                      return "Não consegui falar com o Gemini, senhor. Verifique a internet";
+                  }
+              }
+
+              private void falar(String frase) {
+                  texto.setText(frase);
+                  voz.speak(frase, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
+              }
+
+              private void ouvir() {
+                  voz.stop();
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+                  try {
+                      startActivityForResult(i, 1);
+                  } catch (Exception e) {
+                      falar("Não encontrei o reconhecimento de voz neste celular");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int pedido, int resultado, Intent dados) {
+                  super.onActivityResult(pedido, resultado, dados);
+                  if (pedido != 1 || resultado != RESULT_OK || dados == null) return;
+                  ArrayList<String> r = dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                  if (r != null && !r.isEmpty()) executar(r.get(0));
+              }
+
+              private void executar(String dito) {
+                  String c = Normalizer.normalize(dito.toLowerCase(br), Normalizer.Form.NFD)
+                          .replaceAll("\\p{M}", "");
+                  if (c.startsWith("pesquis") || c.startsWith("procur")) {
+                      int espaco = dito.indexOf(' ');
+                      if (espaco < 0) { falar("O que devo pesquisar, senhor?"); return; }
+                      String busca = dito.substring(espaco + 1);
+                      falar("Pesquisando " + busca);
+                      abrir(new Intent(Intent.ACTION_VIEW,
+                              Uri.parse("https://www.google.com/search?q=" + Uri.encode(busca))));
+                  } else if (c.contains("hora")) {
+                      falar("Agora são " + new SimpleDateFormat("HH:mm", br).format(new Date()));
+                  } else if (c.contains("que dia") || c.contains("data")) {
+                      falar("Hoje é " + new SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", br).format(new Date()));
+                  } else if (c.contains("whats")) {
+                      falar("Abrindo o WhatsApp");
+                      abrir(getPackageManager().getLaunchIntentForPackage("com.whatsapp"));
+                  } else if (c.contains("youtube")) {
+                      falar("Abrindo o YouTube");
+                      abrir(getPackageManager().getLaunchIntentForPackage("com.google.android.youtube"));
+                  } else if (c.contains("camera")) {
+                      falar("Abrindo a câmera");
+                      abrir(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA));
+                  } else if (c.startsWith("abr") && abrirPeloNome(c)) {
+                      return;
+                  } else {
+                      perguntar(dito);
+                  }
+              }
+
+              private void abrir(Intent i) {
+                  try {
+                      startActivity(i);
+                  } catch (Exception e) {
+                      falar("Não consegui abrir, senhor");
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (voz != null) voz.shutdown();
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Montar o APK
+        run: gradle assembleDebug
+      - name: Publicar o APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
+          gh release create "v${{ github.run_number }}" Jarvis.apk --repo "$GITHUB_REPOSITORY" --title "Jarvis ${{ github.run_number }}" --notes "Aplicativo Jarvis"
